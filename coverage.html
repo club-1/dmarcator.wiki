@@ -1,0 +1,351 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>dmarcator: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/club-1/dmarcator/main.go (84.7%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">// dmarcator, a milter server to reject mails based on DMARC headers
+//
+// Copyright (C) 2025  Nicolas Peugnet &lt;nicolas@club1.fr&gt;
+//
+// This program is free software; you can redistribute it and/or
+// modify it under the terms of the GNU General Public License
+// as published by the Free Software Foundation; either version 2
+// of the License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see &lt;https://www.gnu.org/licenses/&gt;.
+
+package main
+
+import (
+        "flag"
+        "fmt"
+        "log"
+        "mime"
+        "net"
+        "net/textproto"
+        "os"
+        "os/signal"
+        "strings"
+        "syscall"
+
+        "github.com/BurntSushi/toml"
+        "github.com/emersion/go-milter"
+        "github.com/emersion/go-msgauth/authres"
+)
+
+type Conf struct {
+        AuthservID    string
+        ListenURI     string
+        RejectDomains []string
+        RejectFmt     string
+        UMask         int
+}
+
+// Default values
+var conf = Conf{
+        ListenURI: "unix:///run/dmarcator/dmarcator.sock",
+        RejectFmt: "rejected because of DMARC failure for %s overriding policy",
+        UMask:     0o002,
+}
+
+// Set by the compiler
+var version = "unknown"
+
+var rejectDomains = make(map[string]bool)
+
+var l *log.Logger = log.New(os.Stderr, "", 0)
+
+const (
+        fieldAuthres = 1 &lt;&lt; iota
+        fieldFrom
+
+        // Keep last
+        fieldLast
+        fieldAll = fieldLast - 1
+)
+
+type Session struct {
+        milter.NoOpMilter
+        fieldsFound  uint
+        dmarcResult  *authres.DMARCResult
+        shouldReject bool
+        headerFrom   string
+}
+
+func shouldRejectDMARCRes(result *authres.DMARCResult) bool <span class="cov8" title="1">{
+        return result.Value != authres.ResultPass &amp;&amp;
+                rejectDomains[strings.ToLower(result.From)]
+}</span>
+
+func newRejectResponse(domain string) milter.Response <span class="cov8" title="1">{
+        return milter.NewResponseStr(byte(milter.ActReplyCode), "550 5.7.1 "+fmt.Sprintf(conf.RejectFmt, domain))
+}</span>
+
+func (s *Session) MailFrom(from string, m *milter.Modifier) (milter.Response, error) <span class="cov8" title="1">{
+        // Skip emails from authenticated clients, e.g. SASL authenticated in Postfix.
+        if m.Macros["{auth_authen}"] != "" </span><span class="cov8" title="1">{
+                return milter.RespAccept, nil
+        }</span>
+        <span class="cov8" title="1">return milter.RespContinue, nil</span>
+}
+
+func (s *Session) Header(name string, value string, m *milter.Modifier) (milter.Response, error) <span class="cov8" title="1">{
+        if s.fieldsFound == fieldAll </span><span class="cov8" title="1">{
+                return milter.RespContinue, nil
+        }</span>
+
+        <span class="cov8" title="1">if s.fieldsFound&amp;fieldFrom == 0 &amp;&amp; strings.EqualFold(name, "From") </span><span class="cov8" title="1">{
+                s.fieldsFound |= fieldFrom
+                decoder := new(mime.WordDecoder)
+                if v, err := decoder.DecodeHeader(value); err == nil </span><span class="cov8" title="1">{
+                        s.headerFrom = v
+                }</span> else<span class="cov8" title="1"> {
+                        s.headerFrom = value
+                }</span>
+                <span class="cov8" title="1">return milter.RespContinue, nil</span>
+        }
+
+        <span class="cov8" title="1">if s.fieldsFound&amp;fieldAuthres == 0 &amp;&amp; strings.EqualFold(name, "Authentication-Results") </span><span class="cov8" title="1">{
+                queueID := m.Macros["i"]
+                id, results, err := authres.Parse(value)
+                if err != nil </span><span class="cov8" title="1">{
+                        // Simply log in case we can't parse an AR header, because we cannot
+                        // handle it better than that.
+                        l.Printf("%s: failed to parse header: %v: %q", queueID, err, name+": "+value)
+                        return milter.RespContinue, nil
+                }</span>
+
+                <span class="cov8" title="1">if !strings.EqualFold(id, conf.AuthservID) </span><span class="cov8" title="1">{
+                        // Not our Authentication-Results, ignore the field
+                        return milter.RespContinue, nil
+                }</span>
+
+                <span class="cov8" title="1">for _, result := range results </span><span class="cov8" title="1">{
+                        if r, ok := result.(*authres.DMARCResult); ok </span><span class="cov8" title="1">{
+                                s.fieldsFound |= fieldAuthres
+                                s.dmarcResult = r
+                                s.shouldReject = shouldRejectDMARCRes(r)
+                        }</span>
+                }
+        }
+
+        <span class="cov8" title="1">return milter.RespContinue, nil</span>
+}
+
+func (s *Session) Headers(h textproto.MIMEHeader, m *milter.Modifier) (milter.Response, error) <span class="cov8" title="1">{
+        queueID := m.Macros["i"]
+        if s.dmarcResult == nil </span><span class="cov8" title="1">{
+                l.Printf("%s: accept dmarc=unknown from=unknown addr=%q", queueID, s.headerFrom)
+                return milter.RespAccept, nil
+        }</span>
+        <span class="cov8" title="1">r := s.dmarcResult
+        if s.shouldReject </span><span class="cov8" title="1">{
+                l.Printf("%s: reject dmarc=%v from=%s addr=%q", queueID, r.Value, r.From, s.headerFrom)
+                return newRejectResponse(r.From), nil
+        }</span> else<span class="cov8" title="1"> {
+                l.Printf("%s: accept dmarc=%v from=%s addr=%q", queueID, r.Value, r.From, s.headerFrom)
+                return milter.RespAccept, nil
+        }</span>
+}
+
+const (
+        usageFmt = `Usage: dmarcator [OPTION]...
+
+Milter server that rejects mails based on the DMARC Authentication-Results
+header added by a previous milter (e.g. OpenDMARC).
+
+Options:
+  -c FILE       Read config from FILE. (default %q)
+  -h, --help    Show this help and exit.
+  --version     Show version and exit.
+`
+        flagConfDef = "/etc/dmarcator.conf"
+)
+
+func main() <span class="cov8" title="1">{
+        cli := flag.NewFlagSet("dmarcator", flag.ExitOnError)
+        cli.Usage = func() </span><span class="cov0" title="0">{
+                fmt.Fprintf(cli.Output(), usageFmt, flagConfDef)
+        }</span>
+        <span class="cov8" title="1">var (
+                flagConf    string
+                flagHelp    bool
+                flagVersion bool
+        )
+        cli.StringVar(&amp;flagConf, "c", flagConfDef, "")
+        cli.BoolVar(&amp;flagHelp, "h", false, "")
+        cli.BoolVar(&amp;flagHelp, "help", false, "")
+        cli.BoolVar(&amp;flagVersion, "version", false, "")
+        cli.Parse(os.Args[1:])
+
+        if flagHelp </span><span class="cov0" title="0">{
+                cli.SetOutput(os.Stdout)
+                cli.Usage()
+                os.Exit(0)
+        }</span>
+
+        <span class="cov8" title="1">if flagVersion </span><span class="cov0" title="0">{
+                fmt.Println("dmarcator", version)
+                os.Exit(0)
+        }</span>
+
+        <span class="cov8" title="1">conffile, err := os.Open(flagConf)
+        if err != nil </span><span class="cov0" title="0">{
+                l.Fatal("Failed to open conf file: ", err)
+        }</span>
+        <span class="cov8" title="1">decoder := toml.NewDecoder(conffile)
+        if _, err := decoder.Decode(&amp;conf); err != nil </span><span class="cov0" title="0">{
+                l.Fatalf("Failed to parse conf file %s: %v", flagConf, err)
+        }</span>
+
+        <span class="cov8" title="1">if conf.AuthservID == "" </span><span class="cov8" title="1">{
+                var err error
+                conf.AuthservID, err = os.Hostname()
+                if err != nil </span><span class="cov0" title="0">{
+                        l.Fatal("Failed to read hostname: ", err)
+                }</span>
+        }
+
+        <span class="cov8" title="1">network, address, found := strings.Cut(conf.ListenURI, "://")
+        if !found </span><span class="cov0" title="0">{
+                l.Fatal("Invalid listen URI")
+        }</span>
+
+        <span class="cov8" title="1">for _, domain := range conf.RejectDomains </span><span class="cov8" title="1">{
+                rejectDomains[strings.ToLower(domain)] = true
+        }</span>
+
+        <span class="cov8" title="1">s := milter.Server{
+                NewMilter: func() milter.Milter </span><span class="cov8" title="1">{
+                        return &amp;Session{}
+                }</span>,
+                Protocol: milter.OptNoConnect | milter.OptNoHelo | milter.OptNoRcptTo | milter.OptNoBody,
+        }
+
+        // Allows to set the permissions of the created unix socket
+        <span class="cov8" title="1">syscall.Umask(conf.UMask)
+
+        ln, err := net.Listen(network, address)
+        if err != nil </span><span class="cov0" title="0">{
+                l.Fatal("Failed to setup listener: ", err)
+        }</span>
+
+        // Closing the listener will unlink the unix socket, if any
+        <span class="cov8" title="1">sigs := make(chan os.Signal, 1)
+        signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+        go func() </span><span class="cov8" title="1">{
+                &lt;-sigs
+                if err := s.Close(); err != nil </span><span class="cov0" title="0">{
+                        l.Fatal("Failed to close server: ", err)
+                }</span>
+        }()
+
+        <span class="cov8" title="1">l.Printf("Milter listening at %s://%v", ln.Addr().Network(), ln.Addr())
+        if err := s.Serve(ln); err != nil &amp;&amp; err != milter.ErrServerClosed </span><span class="cov0" title="0">{
+                l.Fatal("Failed to serve: ", err)
+        }</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
